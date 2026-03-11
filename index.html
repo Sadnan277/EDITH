@@ -1,0 +1,181 @@
+from flask import Flask, request, redirect, session, render_template_string
+import json
+import os
+import requests
+
+app = Flask(__name__)
+app.secret_key = "edith_secret"
+
+API_KEY = "YOUR_API_KEY"
+MODEL = "YOUR_MODEL"
+
+# ---------------- FILES ----------------
+
+USERS_FILE = "users.json"
+HISTORY_FILE = "history.json"
+
+def load_json(file):
+    if not os.path.exists(file):
+        return {}
+    with open(file,"r") as f:
+        return json.load(f)
+
+def save_json(file,data):
+    with open(file,"w") as f:
+        json.dump(data,f,indent=4)
+
+# ---------------- E.D.I.T.H BRAIN ----------------
+
+def edith_brain(username,message):
+
+    history = load_json(HISTORY_FILE)
+
+    if username not in history:
+        history[username] = []
+
+    history[username].append({"role":"user","content":message})
+
+    response = requests.post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={
+            "Authorization":f"Bearer {API_KEY}",
+            "Content-Type":"application/json"
+        },
+        json={
+            "model":MODEL,
+            "messages":[
+                {"role":"system","content":
+                "You are E.D.I.T.H, an intelligent futuristic AI assistant similar to JARVIS. "
+                "You remember previous conversation and respond helpfully."}
+            ] + history[username]
+        }
+    )
+
+    reply = response.json()["choices"][0]["message"]["content"]
+
+    history[username].append({"role":"assistant","content":reply})
+
+    save_json(HISTORY_FILE,history)
+
+    return reply
+
+# ---------------- LOGIN ----------------
+
+@app.route("/",methods=["GET","POST"])
+def login():
+
+    if request.method=="POST":
+
+        username=request.form["username"]
+
+        users=load_json(USERS_FILE)
+
+        session["user"]=username
+
+        if username not in users:
+            users[username]={"name":""}
+            save_json(USERS_FILE,users)
+            return redirect("/setup")
+
+        return redirect("/chat")
+
+    return render_template_string("""
+
+    <h2>E.D.I.T.H Login</h2>
+
+    <form method="post">
+
+    <input name="username" placeholder="Username" required>
+
+    <button>Login</button>
+
+    </form>
+
+    """)
+
+# ---------------- FIRST SETUP ----------------
+
+@app.route("/setup",methods=["GET","POST"])
+def setup():
+
+    if request.method=="POST":
+
+        name=request.form["name"]
+
+        users=load_json(USERS_FILE)
+
+        users[session["user"]]["name"]=name
+
+        save_json(USERS_FILE,users)
+
+        return redirect("/chat")
+
+    return render_template_string("""
+
+    <h2>First Time Setup</h2>
+
+    <form method="post">
+
+    <input name="name" placeholder="Enter your name">
+
+    <button>Save</button>
+
+    </form>
+
+    """)
+
+# ---------------- CHAT ----------------
+
+@app.route("/chat",methods=["GET","POST"])
+def chat():
+
+    users=load_json(USERS_FILE)
+
+    username=session["user"]
+
+    name=users[username]["name"]
+
+    history=load_json(HISTORY_FILE)
+
+    if username not in history:
+        history[username]=[]
+
+    reply=""
+
+    if request.method=="POST":
+
+        message=request.form["message"]
+
+        reply=edith_brain(username,message)
+
+    chat_html=""
+
+    for msg in history[username]:
+
+        chat_html+=f"<p><b>{msg['role']}:</b> {msg['content']}</p>"
+
+    return render_template_string(f"""
+
+    <h2>Hello, {name}</h2>
+
+    <div style="width:60%;margin:auto;height:300px;overflow:auto;border:1px solid gray;padding:10px">
+
+    {chat_html}
+
+    </div>
+
+    <br>
+
+    <form method="post">
+
+    <input name="message" placeholder="Talk to E.D.I.T.H" style="width:300px">
+
+    <button>Send</button>
+
+    </form>
+
+    """)
+
+# ---------------- RUN ----------------
+
+app.run(debug=True)
